@@ -1,0 +1,31 @@
+# Agent Skills
+
+用于存放可复用的 agent 技能。每个技能独立放在 `skills/<skill-name>/` 中，后续技能继续加入此仓库。
+
+## 技能目录
+
+| 技能 | 用途 |
+| --- | --- |
+| [where-is-art-oss-maintenance](skills/where-is-art-oss-maintenance/SKILL.md) | 维护名画小程序与 Web 共用的 OSS 资源、作品和画家目录、专题入口、图像黑名单；提供校验、发布准备与回滚流程。 |
+
+## 使用
+
+将所需技能的整个目录复制到目标 agent 支持的 skills 目录，保留 `SKILL.md`、`references/`、`scripts/` 等相对结构。
+
+Codex 的个人技能目录通常是 `~/.codex/skills/`。安装后可这样调用：
+
+```text
+使用 $where-is-art-oss-maintenance 更新资源，以线上最新目录为基线，保留未涉及内容，完成校验、发布和验收。
+```
+
+其他 agent 可先阅读目标技能的 `SKILL.md`，按需读取其引用文档并运行辅助脚本。OSS 发布仍使用执行环境中已有的授权与凭据，仓库不保存密钥或账号配置。
+
+## 维护
+
+- 新技能使用独立目录和清晰的触发描述；示例数据、凭据和线上资源快照不要混入。
+- 技能的工作约定、依赖及适用范围以各自的 `SKILL.md` 为准。
+- 修改脚本后运行对应测试。当前 OSS 技能需要 Node.js 22+：
+
+  ```sh
+  node --test skills/where-is-art-oss-maintenance/scripts/oss-audit.test.mjs
+  ```
