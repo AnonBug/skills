@@ -1,0 +1,4 @@
+interface:
+  display_name: "人民币与货币展厅 OSS 维护"
+  short_description: "维护人民币及世界货币展厅的 OSS 目录、版别、图片分级和设计故事"
+  default_prompt: "使用 $money-oss-maintenance 维护人民币 OSS 资源，核对展厅实际入口，保留其他国家内容，校验后按本次授权发布并验收。"
