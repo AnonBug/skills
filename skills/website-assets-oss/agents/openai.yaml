@@ -1,0 +1,4 @@
+interface:
+  display_name: "网站素材获取与 OSS 管理"
+  short_description: "从指定网站核实并获取模型、全景与媒体素材，校验后准备 OSS 上传和跨电脑交接"
+  default_prompt: "使用 $website-assets-oss 获取指定网站的素材，保存来源与校验清单，并按已授权的 OSS 目录完成上传和验收。"
