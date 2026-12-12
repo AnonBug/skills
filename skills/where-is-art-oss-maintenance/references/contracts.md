@@ -12,7 +12,7 @@ content/current.json
        ├─ image-manifest.json          作品到图像的映射
        ├─ search-text-v1.json          AI 搜索文本语料
        └─ artwork-details/<revision>/<artworkId>.json
-content/topic-directory.json           首页正式专题的 ID 与顺序
+content/topic-directory.json           公开专题名单、顺序及可选展示配置
 content/media-archive.json             补充图像记录，非自动目录扫描
 content/media-policy.json              图片黑名单
 content/media-history.json             黑名单服务使用的历史资源映射
@@ -54,6 +54,33 @@ assets/...                            保留的历史资源路径
 ID 用 ASCII 字母数字、`-_.`，首字符字母数字，最多 200 字符，唯一且稳定。作品、画家和专题收藏都依赖 ID；不能为改中文名而换 ID。不同版本或同名作品不靠标题去重。
 
 `catalog-index` 是投影，不是编辑源。它保留完整 periods/artists/topics；作品只保留 id/title/artistIds/imageStatus；图像保留 whole/reference 的 id、artworkId、role、thumbnail.url、publicationStatus、rights。当前构建器仅在有 rights 时输出后两项，因此新增主目录浏览图须有真实的 rights 对象。详情保留 `{work, images}` 全字段。
+
+### 专题目录与首页推荐（小程序 1.0.47 起）
+
+`topicIds` 仍是公开专题目录的唯一名单，必须指向当前 release 的正式专题；`topics` 是可选展示配置，以专题 ID 为键，不能让名单外的专题自动进入目录。首页的 3 个名额由客户端选择，**不要把 topicIds 截成 3 个**。名单控制目录发现入口，不是访问权限：移除后已有直达链接或收藏可能仍可访问。保留未知字段，不重建或覆盖其他 agent 的配置。
+
+```json
+{
+  "schemaVersion": 1,
+  "topicIds": ["rembrandt-self-portraits"],
+  "topics": {
+    "rembrandt-self-portraits": {
+      "tags": ["人物", "自画像"],
+      "homeWeight": 1,
+      "homeHidden": false
+    }
+  }
+}
+```
+
+- `tags`：最多 6 个不重复、去首尾空白的非空字符串，每个不超过 16 个字符；用于标签筛选及搜索。省略时读取专题本身的 tags，再回退中国/西方绘画。
+- 新专题通常补 1–3 个与内容相符的简短标签，优先复用现有标签，例如“人物”“自画像”“动物”“神话”；可加更具体的子题材。不要写无依据的标签、整句广告或为搜索堆词。筛选标签来自配置，不必把标签塞进专题标题。
+- `coverArtworkId`：可选，必须属于该专题的 artworkIds。该画无可用缩略图或被图像策略隐藏时，自动回退另一件可用作品；无图时用占位。
+- `homeWeight`：可选数字 1–5，默认 1；提高抽中概率，不保证固定置顶。
+- `homeHidden: true`：仅退出首页推荐，仍在全部专题页及其搜索中。退出公开目录须从 `topicIds` 移除；保留全量专题关系，尤其是用于推荐屏蔽的关系。
+- 小程序首页最多 3 个专题；候选排除空专题、homeHidden 和现有推荐屏蔽专题。超过 3 个时按北京时间日期稳定抽样，同时降低标签、作品、画家高度重叠的组合。同一份目录在同一天不因返回页面重排；少于等于 3 个候选沿用名单顺序。没有个人画像，也不保证每天完全不重复。
+- 全部专题按 `topicIds` 顺序展示；标签和关键词组合筛选，关键词覆盖专题标题、描述、标签、成员画作名和画家名。本地搜索不调用 AI。客户端对非法可选值容错，不代表发布器可以写入错误配置。
+- 仅改这些配置无需生成新 release；按发布流程备份、增量合并并核对新鲜基线，单文件发布后冷启动小程序验证。旧客户端忽略可选配置，Web 是否消费这些新字段须检查当前实现，不能假定同步支持。
 
 ### 图片分层
 
@@ -98,7 +125,7 @@ ID 用 ASCII 字母数字、`-_.`，首字符字母数字，最多 200 字符，
 }
 ```
 
-主数组字段允许对应 ID 新增/修改；remove 显式允许删除；reorder 填需要改顺序的主数组名。holdingWorks 允许指定作品的馆藏关系变化。directory 为 true 才允许修改首页 topicIds。archive/archiveRemove 填 image ID；policy/policyRemove 填 `scope:id`。仅可变配置更新也传 `--plan`，避免覆盖其他 agent 的条目。
+主数组字段允许对应 ID 新增/修改；remove 显式允许删除；reorder 填需要改顺序的主数组名。holdingWorks 允许指定作品的馆藏关系变化。directory 为 true 才允许修改 topic-directory（含 topicIds 和可选展示配置）。archive/archiveRemove 填 image ID；policy/policyRemove 填 `scope:id`。仅可变配置更新也传 `--plan`，避免覆盖其他 agent 的条目。
 
 ## 找到可重放编辑源
 

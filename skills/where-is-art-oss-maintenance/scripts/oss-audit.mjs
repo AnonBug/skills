@@ -119,6 +119,26 @@ export function inspect(c, d, a, p, { index, pointer } = {}) {
   );
   for (const id of topicIds)
     check(maps.topics.has(id), "topic-directory unknown topic: " + id);
+  if (d?.topics !== undefined) {
+    const object = value => value && typeof value === "object" && !Array.isArray(value);
+    check(!!object(d.topics), "topic-directory metadata shape");
+    for (const [id, settings] of object(d.topics) ? Object.entries(d.topics) : []) {
+      const topic = maps.topics.get(id);
+      check(!!topic, "topic-directory metadata unknown topic: " + id);
+      check(!!object(settings), "topic-directory settings shape: " + id);
+      if (!object(settings)) continue;
+      if (settings.tags !== undefined)
+        check(Array.isArray(settings.tags) && settings.tags.length <= 6 &&
+          settings.tags.every(tag => typeof tag === "string" && tag.length > 0 && tag.length <= 16 && tag === tag.trim()) &&
+          new Set(settings.tags).size === settings.tags.length, "topic-directory tags: " + id);
+      if (settings.coverArtworkId !== undefined)
+        check(typeof settings.coverArtworkId === "string" && (topic?.artworkIds || []).includes(settings.coverArtworkId), "topic-directory cover not in topic: " + id);
+      if (settings.homeWeight !== undefined)
+        check(Number.isFinite(settings.homeWeight) && settings.homeWeight >= 1 && settings.homeWeight <= 5, "topic-directory homeWeight: " + id);
+      if (settings.homeHidden !== undefined)
+        check(typeof settings.homeHidden === "boolean", "topic-directory homeHidden: " + id);
+    }
+  }
   check(
     a?.schemaVersion === 1 && Array.isArray(a.images),
     "media-archive shape",
@@ -454,7 +474,7 @@ export function args(argv) {
 export function diffMutable(s, d, a, p, plan = {}) {
   const errors = [];
   if (
-    !same(d.topicIds, s["topic-directory"].topicIds) &&
+    !same(d, s["topic-directory"]) &&
     plan.directory !== true
   )
     errors.push("unplanned topic-directory change");

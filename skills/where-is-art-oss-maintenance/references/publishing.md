@@ -52,10 +52,19 @@ ossutil cp "$LOCAL_GZIP_JSON" "$IMMUTABLE_OSS_OBJECT" \
 
 ## 可变配置单独发布
 
-- **只改专题入口**：保存旧 topic-directory，按线上最新 topicIds 增量修改与排序，校验引用，再更新单文件，不必重建 release。
+- **只改专题入口或展示配置**：保存旧 topic-directory，按线上最新 topicIds 与 topics 配置增量修改，保留未涉及字段，校验引用及可选标签/封面/推荐参数，再更新单文件，不必重建 release。
 - **只补已有作品图片**：保存旧 archive，按 image ID 合并；先上传资源，补齐下述 media-history，再上传 archive。同 ID 主图覆盖问题必须改主 catalog。归档更新在客户端新会话生效。
 - **黑名单**：优先使用小程序项目 `scripts/media-policy/manage.cjs export <local-file>` 与 `publish <candidate-file>`。它会读取历史映射校验目标、生成新 revision、保存策略版本历史、发布并读回；**它不写回 media-history**。发布前仍须比对最新线上条目，避免旧候选覆盖别人。没有此工具时不能只写 policy 后就声称 OSS 直链已隐藏，需完成 operations.md 所述 worker 核验。
 - **联合改目录+release**：多个对象无法一次事务切换。新增专题先上包含专题的 release 再加 directory；删专题先移除 directory 引用再发 release，且不得误删推荐屏蔽用的主题关系。发布前对中间状态做关联验证。helper prepare 只支持 release 本身已与当前可变配置兼容的情况；需联合变更时拆成兼容步骤。
+
+### 新增专题
+
+1. 在编辑源与候选完整 catalog 中增加正式专题，保留稳定 ID 和成员作品关系；完成 release 发布后，再把 ID 加入最新 `topic-directory.json.topicIds`。仅创建目录元数据不能代替正式专题内容。
+2. 为该 ID 合并 `topics[id]` 展示配置，通常补充标签；封面可省略或选专题内作品。默认推荐权重为 1，不因新增就把所有专题设成最高权重；用户要求仅列表展示时设置 `homeHidden: true`。
+3. 对目录候选使用 `check --snapshot … --directory … --plan …`，计划中 `directory: true`。若刚切换 release，重新取得基线再校验目录，不能拿旧版快照校验新专题。发布前比对最新远端配置，保留其他专题和未知字段。
+4. 冷启动后在“全部专题”核对新增卡片、标签筛选、关键词及作品入口；首页只显示至多 3 个，新增专题当天未抽中不代表上传失败。验证使用专题名、成员画家名或作品名；无需另建专题搜索索引。
+
+仅调整已有专题标签、封面或推荐设置时跳过 release，按上面的单文件配置流程发布即可。完整名单、详情资源与已有收藏均不得因首页名额而删减。
 
 ### 维护历史资源映射
 

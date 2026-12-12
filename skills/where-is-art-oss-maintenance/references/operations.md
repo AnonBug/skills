@@ -8,7 +8,7 @@
 | 作品有了但没图 | 主 index 是否有 whole/reference + thumbnail + publicationStatus；archive 是否有同作品、新 image ID；主 ID 是否遮住补图；是否命中 hidden |
 | 大图失败 / 拉伸 | 详情 URL 的双层 revision；preview/delivery 真正尺寸、比例和画面；DZI 资源完整；合法域名与 HTTPS |
 | 修改后重启仍旧 | current 是否切换；index 与目录是否合法；是否进入 approvedFallbackRevision；不是先删缓存就结案 |
-| 首页专题未出现 | topic-directory 的 topicIds，不是全量 topics；必须已存在当前 release |
+| 专题未出现 | 先检查 topic-directory 的 topicIds 及当前 release；小程序 1.0.47 起首页最多 3 个，完整名单在全部专题页，还须检查 homeHidden 和已有推荐屏蔽规则 |
 | AI 没搜到但关键词有 | search-text-v1 是否同 revision，作品 description/个体导读是否有内容；AI 检索合并逻辑属服务端代码，不能靠补图解决 |
 | 新内容没立即进 feed | 服务端刷新时机、客户端已有游标/会话、图像和策略过滤；不要恢复旧扩展池 |
 
@@ -18,7 +18,7 @@
 
 首页 feeds：`https://stats.halfbvg.com/api/recommendations`。当前服务从完整 catalog/index + archive + media-policy 取图，无需单独扩展池。通常在请求时每 60 秒检查入口；失败短暂退避。已有游标固定推荐会话，新增内容应以新会话验收，不要求正在翻页的列表中途改集合。随机分页检查同会话跨页重复，不能只比较两次新会话。
 
-当前 `miniprogram/lib/recommendation-catalog.js` 排除主题 ID：`danae`、`stories-of-zeus`、`rococo-myth-and-love` 的作品，符合用户不主动推荐相关裸体题材的要求。**只隐藏首页专题入口，用 topic-directory；不要把这些完整 topics 关系一并删掉**，否则可能让作品重新进入推荐。若后续数据模型改成独立标签，应同步客户端/服务端过滤后再迁移，不能靠 OSS 随意新造一个客户端不读的字段。
+当前 `miniprogram/lib/recommendation-catalog.js` 排除主题 ID：`danae`、`stories-of-zeus`、`rococo-myth-and-love` 的作品，符合用户不主动推荐相关裸体题材的要求。专题仅退出首页可在 topic-directory 设置 `homeHidden: true`；退出全部专题目录则移除 `topicIds` 中的 ID。**不要把这些完整 topics 关系一并删掉**，否则可能让作品重新进入推荐。若后续数据模型改成独立标签，应同步客户端/服务端过滤后再迁移，不能靠 OSS 随意新造一个客户端不读的字段。
 
 每日一画：`https://stats.halfbvg.com/daily-art.json`，来源为单独审核的 `content/daily-art-pool.json` 及排期/发布脚本 `scripts/daily-art/publish.cjs`。普通作品入库不自动进入该精选池，除非任务明确要求调整每日一画，否则保持它不动。
 

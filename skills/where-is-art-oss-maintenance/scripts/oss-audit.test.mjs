@@ -127,6 +127,26 @@ test("supplemental images cannot silently replace a main image", () => {
   assert.equal(r.errors.length, 0);
   assert(r.warnings.some((e) => e.includes("shadowed")));
 });
+test("topic metadata supports legacy directories and validates covers and tags", () => {
+  const s = fixture();
+  assert.deepEqual(audit(s).errors, []);
+  s["topic-directory"].topics = { landscapes: { tags: ["风景"], coverArtworkId: "painting", homeWeight: 2, homeHidden: true } };
+  assert.deepEqual(audit(s).errors, []);
+  s["topic-directory"].topicIds = [];
+  assert.deepEqual(audit(s).errors, []); // metadata does not grant visibility
+  Object.assign(s["topic-directory"].topics.landscapes, { tags: ["风景", "风景"], coverArtworkId: "missing", homeWeight: 0, homeHidden: "true" });
+  const errors = audit(s).errors;
+  for (const field of ["tags", "cover not in topic", "homeWeight", "homeHidden"])
+    assert(errors.some(error => error.includes(field)));
+  s["topic-directory"].topics = { missing: null };
+  assert(audit(s).errors.some(error => error.includes("metadata unknown topic")));
+});
+test("metadata-only topic changes require a directory plan", () => {
+  const s = fixture();
+  const d = { ...s["topic-directory"], topics: { landscapes: { tags: ["风景"] } } };
+  assert(diffMutable(s, d, s["media-archive"], s["media-policy"]).includes("unplanned topic-directory change"));
+  assert.deepEqual(diffMutable(s, d, s["media-archive"], s["media-policy"], { directory: true }), []);
+});
 test("index missing publicationStatus and wrong double-revision path fail", () => {
   const s = fixture();
   s["catalog-index"] = structuredClone(s["catalog-index"]);
