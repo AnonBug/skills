@@ -24,6 +24,8 @@
 
 AI 搜索语料由 Web `server/ai-search/corpus.mjs` 生成，包含 description 与 scope 为 individual 的导读正文及来源。新 release 必须附 `search-text-v1.json`；仅图片补充无需重新生成语料。库中作品没有文本不一定有语料 document，但关键词仍应能按标题/画家检索；不能编造资料填充。
 
+AI 读图是另一份独立输入：见 [视觉标注发布](visual-search.md)。搜索请求 `visualAnnotations: true` 时约每 60 秒检查标注入口与补充图片目录；文件上传成功不等于已进入搜索。验收须检查接口的 `visualRevision`、`visualCount`、`visualStale` 和实际证据字段，尤其注意入口 revision 算法及图片身份关联。
+
 ### 黑名单的两层生效
 
 小程序启动、回前台及约每 60 秒检查策略；同 revision 配不同 entries 会被拒绝。刷新失败沿用最近有效策略，超过约 10 分钟未能验证时采取隐藏图像的保守行为。因此网络/策略发布问题可能表现为“全没图”，先看策略更新时间与状态。

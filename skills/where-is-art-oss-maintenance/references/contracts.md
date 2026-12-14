@@ -16,6 +16,7 @@ content/topic-directory.json           公开专题名单、顺序及可选展�
 content/media-archive.json             补充图像记录，非自动目录扫描
 content/media-policy.json              图片黑名单
 content/media-history.json             黑名单服务使用的历史资源映射
+annotations/visual-semantics/current.json 视觉标注批次入口，独立于作品 release
 media/<collection>/<artworkId>/<hash-prefix>/...
 assets/...                            保留的历史资源路径
 ```
