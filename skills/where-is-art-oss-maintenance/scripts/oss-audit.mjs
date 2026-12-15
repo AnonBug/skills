@@ -79,6 +79,10 @@ export function inspect(c, d, a, p, { index, pointer } = {}) {
       ["china", "foreign"].includes(r?.category),
       "artist category: " + r?.id,
     );
+    if (r.directoryRegion !== undefined) {
+      check(["china", "western", "japan", "russia"].includes(r.directoryRegion), "artist directoryRegion: " + r.id);
+      check((r.category === "china") === (r.directoryRegion === "china"), "artist category/region mismatch: " + r.id);
+    }
     check(maps.periods.has(r?.periodId), "artist period missing: " + r?.id);
   }
   for (const r of c.artworks) {

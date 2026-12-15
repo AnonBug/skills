@@ -56,6 +56,16 @@ ID 用 ASCII 字母数字、`-_.`，首字符字母数字，最多 200 字符，
 
 `catalog-index` 是投影，不是编辑源。它保留完整 periods/artists/topics；作品只保留 id/title/artistIds/imageStatus；图像保留 whole/reference 的 id、artworkId、role、thumbnail.url、publicationStatus、rights。当前构建器仅在有 rights 时输出后两项，因此新增主目录浏览图须有真实的 rights 对象。详情保留 `{work, images}` 全字段。
 
+### 画家目录地区（2026-12-15 起）
+
+画家新增 `directoryRegion`，可选值 `china`（中国）、`western`（欧美）、`japan`（日本）、`russia`（俄罗斯及前苏联）。新客户端优先按它展示目录；`category: china/foreign` 保留给旧客户端、推荐服务和历史数据，**不要把 category 改成四分类**。中国画家的现有分类和朝代不变，未填 directoryRegion 时仍归中国。
+
+- 新增外国画家时显式填写 directoryRegion；已有值必须保留，不能让批量导入覆盖。国别说明 `countryLabel` 保留实际国别、历史时期与活动地区，不用栏目名替换它。
+- `periodId` 仍表达朝代、时期或流派。同一流派可同时出现在欧美与俄苏目录，各入口仅显示本地区画家；无需复制流派或更改画家/作品 ID。
+- 兼容旧目录时：先保留中国 category；其余按 countryLabel 的主要归属开头，日本→japan，俄国/俄罗斯/苏联→russia，其余→western。“法国；生于今白俄罗斯”不因出生地改归俄苏。复杂跨国归属应通过 directoryRegion 明确维护，不随意改写国籍。
+- 完整 catalog 与 catalog-index 都必须保留 directoryRegion。Web 旧 `foreign` 路由兼容映射为 `western`。发布仍需完整新 release，不能只覆盖 index；中国分组、作品关系、图片许可及专题不随目录调整改变。
+- Web 的 `scripts/migrate-artist-regions.mjs` 可对新鲜完整基线生成可重放候选和变更计划，保持已有显式归类。它不上传、不从本地旧 catalog 覆盖线上。
+
 ### 专题目录与首页推荐（小程序 1.0.47 起）
 
 `topicIds` 仍是公开专题目录的唯一名单，必须指向当前 release 的正式专题；`topics` 是可选展示配置，以专题 ID 为键，不能让名单外的专题自动进入目录。首页的 3 个名额由客户端选择，**不要把 topicIds 截成 3 个**。名单控制目录发现入口，不是访问权限：移除后已有直达链接或收藏可能仍可访问。保留未知字段，不重建或覆盖其他 agent 的配置。

@@ -296,3 +296,17 @@ test("prepare creates coherent gzip release and refuses existing output", async 
   );
   await assert.rejects(fs.stat(path.join(dir, "bad-release")), /ENOENT/);
 });
+
+
+test("artist directory regions are optional for old catalogues and compatible with legacy categories", () => {
+  const s = fixture();
+  assert.deepEqual(audit(s).errors, []);
+  for (const region of ["western", "japan", "russia"]) {
+    s.catalog.artists[0].directoryRegion = region;
+    assert.deepEqual(audit(s).errors, []);
+  }
+  s.catalog.artists[0].directoryRegion = "asia";
+  assert(audit(s).errors.some(e => e.includes("directoryRegion")));
+  s.catalog.artists[0].directoryRegion = "china";
+  assert(audit(s).errors.some(e => e.includes("category/region mismatch")));
+});
