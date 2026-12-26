@@ -1,4 +1,4 @@
 interface:
   display_name: "名画 OSS 内容维护"
-  short_description: "维护名画小程序与网站共用的 OSS 目录、图片、专题和黑名单"
-  default_prompt: "使用 $where-is-art-oss-maintenance 更新名画 OSS 资源，先核对线上基线与变更范围，再校验、发布并验证两端。"
+  short_description: "维护虫子看画私有 OSS 目录，核对 Web、小程序与图片服务数据库"
+  default_prompt: "使用 $where-is-art-oss-maintenance 核对虫子看画私有 OSS、图片服务与两端目录，检查增量并试建库，仅在获授权时协同发布和验收。"

@@ -4,7 +4,7 @@
 
 ## 入口与校验
 
-入口为 `https://assets.halfbvg.com/where-is-art/annotations/visual-semantics/current.json`，结构：
+入口为 `oss://halfbvg-art-assets/where-is-art/annotations/visual-semantics/current.json`，结构：
 
 ```json
 {
@@ -19,7 +19,7 @@
 }
 ```
 
-`manifest` 相对入口目录，`annotations` 相对对应 manifest 所在目录；也可沿用已登记的完整 OSS URL。只允许既定标注目录下的 JSON，不含 query/hash 或跨源地址。旧 OSS 域名仅在读取时映射到 assets 域名；**不改写 immutable 文件的原字节**，否则文件哈希失效。
+`manifest` 相对入口目录，`annotations` 相对对应 manifest 所在目录；也可沿用已登记的完整 OSS URL。只允许既定标注目录下的 JSON，不含 query/hash 或跨源地址。旧域名仅用于识别对象，使用授权身份读取私有对象；**不改写 immutable 文件的原字节**，否则文件哈希失效。
 
 入口 revision 必须严格使用 **JavaScript 的 `SHA256(JSON.stringify(batches)).slice(0, 20)`**。它不是完整入口文件哈希、不是 catalog revision，也不是 Python 默认带空格或排序后的 JSON 哈希。保持批次顺序和对象字段顺序，确定候选后只序列化一次：
 
@@ -46,7 +46,7 @@ const bytes = Buffer.from(JSON.stringify(candidate, null, 2) + '\n');
 1. 读取最新入口，按已授权作品增量准备新批次，先上传所有不可变文件。核验 manifest、annotations 和所引用逐画标注文件，核对 SHA256、字段及图片身份。
 2. 合并批次名单，按上面的算法生成候选 revision；完整验证全部活跃批次。入口旧 revision 已错时，只能在整份候选重新通过校验后修正，不把“算出新哈希”当作全量验证。
 3. 发布前重新 GET 比较入口原字节，发生并发变更就重新合并。保留旧入口及验证报告；更新单个 current.json，Content-Type 为 application/json; charset=utf-8、Cache-Control 为 no-cache,max-age=0,must-revalidate，再读回比较全部字节。其他目录、图像权限不变。
-4. 小程序工程若含本次新工具，可运行 `node scripts/publish-visual-annotations.mjs --out JOB_DIR MANIFEST_URL...` 准备候选，加 `--publish` 发布；只修错误入口 revision 使用 `--repair-revision`。先核验工具版本，旧 Web checkout 可能仍使用两万件上限或旧域名，不能直接部署覆盖线上服务。
+4. 先检查发布工具能否私有读写与验收。若仍依赖匿名公开域名，先适配，不得开放桶。兼容后可运行 `node scripts/publish-visual-annotations.mjs --out JOB_DIR MANIFEST_URL...` 准备候选，加 `--publish` 发布；只修错误入口 revision 使用 `--repair-revision`。先核验工具版本，旧 Web checkout 可能仍使用两万件上限或旧域名，不能直接部署覆盖线上服务。
 5. 搜索服务在下一次请求且约 60 秒缓存到期后重查；新标注或补充图片版本会使结果缓存失效，旧分页游标提示重新搜索。检查 `/api/ai-search` 的 `visualRevision` 等于新入口，`visualStale: false`，`visualCount` 符合实际有效关联数；用新标注独有的画面/情绪表述验证返回 `visual_description` 或 `visual_emotion` 证据。先用 keyword 模式检查加载，再用少量已授权 AI 查询验收语义搜索，不为验收遍历调用模型。
 
 作品总数、唯一标注数、实际有效关联数分别统计；不得把批次行数相加当作覆盖量，也不能把“有图作品均已标注”说成所有无图作品都具备视觉信息。接口 HTTP 200 或 `visualRevision` 字段存在本身不代表加载成功。

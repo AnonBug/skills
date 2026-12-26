@@ -17,6 +17,8 @@ import {
   inspect,
 } from "./oss-audit.mjs";
 
+import { buildMedia } from "./media-check.mjs";
+
 export async function prepare(o) {
   for (const k of ["snapshot", "catalog", "plan", "web-root", "out"])
     assert(o[k], `Missing --${k}`);
@@ -24,6 +26,25 @@ export async function prepare(o) {
   for (const k of Object.keys(o))
     assert(allowed.includes(k), `Unknown option: ${k}`);
   // Audit before loading repository code or creating any output.
+  const metadata = await read(path.join(o.snapshot, "snapshot.json"));
+  assert.equal(
+    metadata.candidate,
+    false,
+    "Cannot prepare from a synthetic candidate snapshot",
+  );
+  for (const name of [
+    "current",
+    "catalog",
+    "catalog-index",
+    "media-archive",
+    "media-policy",
+    "topic-directory",
+  ])
+    assert.equal(
+      sha(await fs.readFile(path.join(o.snapshot, name + ".json"))),
+      metadata.documents[name].sha256,
+      "Snapshot edited locally: " + name,
+    );
   const { out: unusedOut, ...auditOptions } = o;
   const report = await checkSnapshot(auditOptions);
   assert.equal(report.errors.length, 0, report.errors.slice(0, 12).join("\n"));
@@ -35,11 +56,13 @@ export async function prepare(o) {
     s.current.revision,
     "No new catalogue revision to publish",
   );
+  const webRoot = path.resolve(o["web-root"]);
+  for (const name of ["catalog", "mobile-catalog", "access"])
+    await fs.access(path.join(webRoot, "server/media", name + ".mjs"));
   const root = path.resolve(o.out);
   await fs.mkdir(path.dirname(root), { recursive: true });
-  await fs.mkdir(root); // EEXIST: no reuse, cleanup, or overwriting prior artifacts.
+  await fs.mkdir(root, { mode: 0o700 }); // EEXIST: no reuse, cleanup, or overwriting prior artifacts.
   const raw = path.join(root, "raw");
-  const webRoot = path.resolve(o["web-root"]);
   const builderPath = path.join(webRoot, "scripts/build-content-delivery.mjs");
   const corpusPath = path.join(webRoot, "server/ai-search/corpus.mjs");
   const { buildContentDelivery } = await import(
@@ -135,6 +158,24 @@ export async function prepare(o) {
     { index, pointer },
   );
   assert.equal(audit.errors.length, 0, audit.errors.slice(0, 12).join("\n"));
+  // The private service consumes a flat snapshot. Never include this directory in the OSS upload.
+  const local = path.join(root, "private");
+  await fs.mkdir(local, { mode: 0o700 });
+  for (const name of [
+    "catalog",
+    "catalog-index",
+    "media-archive",
+    "media-policy",
+    "topic-directory",
+  ]) {
+    const file = name + ".json";
+    await fs.copyFile(
+      path.join(name.startsWith("catalog") ? raw : o.snapshot, file),
+      path.join(local, file),
+    );
+  }
+  await write(path.join(local, "current.json"), pointer);
+  const media = await buildMedia(local, webRoot, local);
   await write(path.join(root, "current.json"), pointer);
   await write(path.join(root, "previous-current.json"), s.current);
   await write(path.join(root, "audit.json"), { ...report, prepared: audit });
@@ -142,6 +183,7 @@ export async function prepare(o) {
     preparedAt: new Date().toISOString(),
     previous: s.current.revision,
     revision,
+    media,
     modules: {
       builderSha256: sha(await fs.readFile(builderPath)),
       corpusSha256: sha(await fs.readFile(corpusPath)),
@@ -162,6 +204,7 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
 ) {
+  process.umask(0o077);
   const o = args(process.argv.slice(2));
   if (o.command !== "prepare") {
     console.error(

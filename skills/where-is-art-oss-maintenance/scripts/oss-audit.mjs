@@ -1,10 +1,16 @@
 #!/usr/bin/env node
-// Node >=22. Public HTTP reads and local files only. No credentials or OSS writes.
+// Read-only private OSS (existing CLI profile) or exported content/. No OSS writes.
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { pathToFileURL } from "node:url";
-export const BASE = "https://assets.halfbvg.com/where-is-art/content/";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { gunzipSync } from "node:zlib";
+const run = promisify(execFile);
+const limit = 192 * 1024 * 1024;
+const prefix = "oss://halfbvg-art-assets/where-is-art/content/";
+const mutable = ["current", "topic-directory", "media-archive", "media-policy"];
 export const ID = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}$/;
 export const TABLES = [
   "periods",
@@ -35,16 +41,19 @@ const canonical = (v) => JSON.stringify(ordered(v)),
 const need = (ok, msg) => {
   if (!ok) throw Error(msg);
 };
-const safeResource = (u) =>
-  typeof u === "string" &&
-  !!u &&
-  !/[\\\s]/.test(u) &&
-  (/^(media|assets)\//.test(u) ||
-    /^https:\/\/(assets\.halfbvg\.com|halfbvg-art-assets\.oss-cn-shanghai\.aliyuncs\.com)\/where-is-art\//.test(
-      u,
-    )) &&
-  !/%2e|%2f|%5c/i.test(u) &&
-  !u.split(/[/?#]/).includes("..");
+export function resourceKey(url) {
+  if (typeof url !== "string") return null;
+  const key = url.replace(
+    /^https:\/\/(?:assets\.halfbvg\.com|halfbvg-art-assets\.oss-cn-shanghai\.aliyuncs\.com)\/where-is-art\//,
+    "",
+  );
+  if (key.startsWith("media/ref/")) return null;
+  return /^(media\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:jpe?g|webp|png|dzi)|assets\/asse\.jpg)$/.test(
+    key,
+  )
+    ? key
+    : null;
+}
 
 export function inspect(c, d, a, p, { index, pointer } = {}) {
   const errors = [],
@@ -80,8 +89,14 @@ export function inspect(c, d, a, p, { index, pointer } = {}) {
       "artist category: " + r?.id,
     );
     if (r.directoryRegion !== undefined) {
-      check(["china", "western", "japan", "russia"].includes(r.directoryRegion), "artist directoryRegion: " + r.id);
-      check((r.category === "china") === (r.directoryRegion === "china"), "artist category/region mismatch: " + r.id);
+      check(
+        ["china", "western", "japan", "russia"].includes(r.directoryRegion),
+        "artist directoryRegion: " + r.id,
+      );
+      check(
+        (r.category === "china") === (r.directoryRegion === "china"),
+        "artist category/region mismatch: " + r.id,
+      );
     }
     check(maps.periods.has(r?.periodId), "artist period missing: " + r?.id);
   }
@@ -124,23 +139,48 @@ export function inspect(c, d, a, p, { index, pointer } = {}) {
   for (const id of topicIds)
     check(maps.topics.has(id), "topic-directory unknown topic: " + id);
   if (d?.topics !== undefined) {
-    const object = value => value && typeof value === "object" && !Array.isArray(value);
+    const object = (value) =>
+      value && typeof value === "object" && !Array.isArray(value);
     check(!!object(d.topics), "topic-directory metadata shape");
-    for (const [id, settings] of object(d.topics) ? Object.entries(d.topics) : []) {
+    for (const [id, settings] of object(d.topics)
+      ? Object.entries(d.topics)
+      : []) {
       const topic = maps.topics.get(id);
       check(!!topic, "topic-directory metadata unknown topic: " + id);
       check(!!object(settings), "topic-directory settings shape: " + id);
       if (!object(settings)) continue;
       if (settings.tags !== undefined)
-        check(Array.isArray(settings.tags) && settings.tags.length <= 6 &&
-          settings.tags.every(tag => typeof tag === "string" && tag.length > 0 && tag.length <= 16 && tag === tag.trim()) &&
-          new Set(settings.tags).size === settings.tags.length, "topic-directory tags: " + id);
+        check(
+          Array.isArray(settings.tags) &&
+            settings.tags.length <= 6 &&
+            settings.tags.every(
+              (tag) =>
+                typeof tag === "string" &&
+                tag.length > 0 &&
+                tag.length <= 16 &&
+                tag === tag.trim(),
+            ) &&
+            new Set(settings.tags).size === settings.tags.length,
+          "topic-directory tags: " + id,
+        );
       if (settings.coverArtworkId !== undefined)
-        check(typeof settings.coverArtworkId === "string" && (topic?.artworkIds || []).includes(settings.coverArtworkId), "topic-directory cover not in topic: " + id);
+        check(
+          typeof settings.coverArtworkId === "string" &&
+            (topic?.artworkIds || []).includes(settings.coverArtworkId),
+          "topic-directory cover not in topic: " + id,
+        );
       if (settings.homeWeight !== undefined)
-        check(Number.isFinite(settings.homeWeight) && settings.homeWeight >= 1 && settings.homeWeight <= 5, "topic-directory homeWeight: " + id);
+        check(
+          Number.isFinite(settings.homeWeight) &&
+            settings.homeWeight >= 1 &&
+            settings.homeWeight <= 5,
+          "topic-directory homeWeight: " + id,
+        );
       if (settings.homeHidden !== undefined)
-        check(typeof settings.homeHidden === "boolean", "topic-directory homeHidden: " + id);
+        check(
+          typeof settings.homeHidden === "boolean",
+          "topic-directory homeHidden: " + id,
+        );
     }
   }
   check(
@@ -160,6 +200,7 @@ export function inspect(c, d, a, p, { index, pointer } = {}) {
     if (maps.images.has(i?.id))
       warnings.push("archive image shadowed by main catalogue: " + i?.id);
   }
+  let jpegThumbs = 0;
   function image(i, supplemental = false) {
     if (!i) {
       check(false, "null image");
@@ -183,9 +224,28 @@ export function inspect(c, d, a, p, { index, pointer } = {}) {
       "image dimensions: " + i.id,
     );
     for (const k of ["thumbnail", "preview", "delivery"])
-      check(safeResource(i[k]?.url), "image resource URL: " + i.id + "/" + k);
+      check(resourceKey(i[k]?.url), "image resource URL: " + i.id + "/" + k);
+    const thumb = resourceKey(i.thumbnail?.url) || "";
+    if (thumb.endsWith("/thumb.jpg")) jpegThumbs++;
     check(
-      ["image", "dzi"].includes(i.delivery?.kind),
+      /\/(?:thumb(?:nail|-square|-[a-f0-9]+)?\.webp|thumb\.jpg)$/.test(thumb),
+      "thumbnail filename: " + i.id,
+    );
+    check(
+      /\/preview(?:-[a-f0-9]+)?\.(?:webp|jpg)$/.test(i.preview?.url),
+      "preview filename: " + i.id,
+    );
+    const d = i.delivery || {};
+    check(
+      d.width === i.width && d.height === i.height,
+      "delivery dimensions: " + i.id,
+    );
+    check(
+      d.kind === "dzi"
+        ? /\/detail\.dzi$/.test(d.url) &&
+            Number.isInteger(d.tileSize) &&
+            d.tileSize > 0
+        : d.kind === "image" && !/\.dzi$/.test(d.url),
       "image delivery kind: " + i.id,
     );
     if (!supplemental && ["whole", "reference"].includes(i.role))
@@ -212,6 +272,11 @@ export function inspect(c, d, a, p, { index, pointer } = {}) {
   }
   c.images.forEach((i) => image(i));
   extra.forEach((i) => image(i, true));
+  if (jpegThumbs)
+    warnings.push(
+      jpegThumbs +
+        " thumb.jpg references: check the target server/media/catalog.mjs with media-check before activation",
+    );
   check(
     p?.schemaVersion === 1 &&
       typeof p.revision === "string" &&
@@ -265,10 +330,10 @@ export function inspect(c, d, a, p, { index, pointer } = {}) {
         pointer.imageCount === c.images.length,
       "pointer count mismatch",
     );
-    if (revisionOf(c) !== pointer.revision)
-      warnings.push(
-        "catalog hash differs from current revision; retain actual pointer paths for old releases. New releases must use the agreed hash algorithm; verify search corpus availability.",
-      );
+    check(
+      revisionOf(c) === pointer.revision,
+      "catalog hash differs from current revision",
+    );
   }
   if (index) {
     check(
@@ -399,25 +464,57 @@ export function diffCatalog(before, after, plan = {}) {
       errors.push("unplanned top-level field: " + k);
   return { errors, changes };
 }
-export async function getDocument(url) {
-  const r = await fetch(url, {
-    cache: "no-store",
-    signal: AbortSignal.timeout(60000),
-  });
-  if (!r.ok) throw Error(`${r.status}: ${url}`);
-  const bytes = Buffer.from(await r.arrayBuffer());
-  return {
-    bytes,
-    value: JSON.parse(bytes),
-    metadata: {
-      url,
-      etag: r.headers.get("etag"),
-      contentEncoding: r.headers.get("content-encoding"),
-      cacheControl: r.headers.get("cache-control"),
-      sha256: sha(bytes),
-    },
+export function reader({ source, endpoint }) {
+  need(
+    source ? !endpoint : ["internal", "public"].includes(endpoint),
+    "Choose --source EXPORTED_CONTENT_DIR or --endpoint internal|public (authenticated CLI)",
+  );
+  const host =
+    endpoint === "internal" ? "oss-cn-shanghai-internal" : "oss-cn-shanghai";
+  return async (key) => {
+    need(
+      /^(?:(?:current|media-archive|media-policy|topic-directory)|releases\/[a-f0-9]{20}\/catalog(?:-index)?)\.json$/.test(
+        key,
+      ),
+      "Unexpected content key",
+    );
+    let bytes;
+    if (source) {
+      bytes = await fs.readFile(path.join(source, key));
+    } else {
+      try {
+        ({ stdout: bytes } = await run(
+          "aliyun",
+          [
+            "oss",
+            "cat",
+            prefix + key,
+            "--endpoint",
+            "https://" + host + ".aliyuncs.com",
+          ],
+          { encoding: "buffer", timeout: 180000, maxBuffer: limit },
+        ));
+      } catch {
+        throw Error(
+          "Private OSS read failed for " +
+            key +
+            ". Check CLI profile, endpoint, permissions and object existence.",
+        );
+      }
+    }
+    if (bytes[0] === 31 && bytes[1] === 139)
+      bytes = gunzipSync(bytes, { maxOutputLength: limit });
+    need(bytes.length <= limit, "Document too large: " + key);
+    let value;
+    try {
+      value = JSON.parse(bytes);
+    } catch {
+      throw Error("Invalid JSON: " + key);
+    }
+    return { bytes, value, metadata: { key, sha256: sha(bytes) } };
   };
 }
+
 export async function loadSnapshot(dir) {
   return Object.fromEntries(
     await Promise.all(
@@ -432,30 +529,23 @@ export async function loadSnapshot(dir) {
     ),
   );
 }
-function baseUrl(v = BASE) {
-  const u = new URL(v);
+export async function assertCurrent(dir, get) {
+  const metadata = await read(path.join(dir, "snapshot.json"));
   need(
-    u.protocol === "https:" &&
-      !u.username &&
-      !u.password &&
-      !u.search &&
-      !u.hash &&
-      u.pathname.endsWith("/"),
-    "base must be an HTTPS directory without credentials/query",
+    !metadata.candidate &&
+      metadata.activeRevision ===
+        (await read(path.join(dir, "current.json"))).revision,
+    "A candidate snapshot cannot serve as the live baseline",
   );
-  return u.href;
-}
-export async function assertCurrent(dir, base = BASE) {
-  const old = await loadSnapshot(dir);
-  for (const n of [
-    "current",
-    "topic-directory",
-    "media-archive",
-    "media-policy",
-  ]) {
-    const live = await getDocument(baseUrl(base) + n + ".json?v=" + Date.now());
+  for (const n of mutable) {
+    const expected = metadata.documents[n].sha256;
     need(
-      same(live.value, old[n]),
+      sha(await fs.readFile(path.join(dir, n + ".json"))) === expected,
+      n + " snapshot edited locally",
+    );
+    const live = await get(n + ".json");
+    need(
+      sha(live.bytes) === expected,
       n + " changed since snapshot; rebase before publication",
     );
   }
@@ -477,10 +567,7 @@ export function args(argv) {
 }
 export function diffMutable(s, d, a, p, plan = {}) {
   const errors = [];
-  if (
-    !same(d, s["topic-directory"]) &&
-    plan.directory !== true
-  )
+  if (!same(d, s["topic-directory"]) && plan.directory !== true)
     errors.push("unplanned topic-directory change");
   for (const [kind, before, after, key] of [
     ["archive", s["media-archive"].images, a.images, (r) => r.id],
@@ -521,7 +608,14 @@ export async function checkSnapshot(o) {
     p,
     o.catalog ? {} : { index: s["catalog-index"], pointer: s.current },
   );
+  if (
+    sha(await fs.readFile(path.join(o.snapshot, "catalog-index.json"))) !==
+    s.current.indexSha256
+  )
+    report.errors.push("snapshot index SHA-256 mismatch");
   if (o.catalog) {
+    if (revisionOf(s.catalog) !== s.current.revision)
+      report.errors.push("baseline catalogue changed");
     const diff = diffCatalog(s.catalog, c, plan);
     report.errors.push(...diff.errors);
     report.changes = diff.changes;
@@ -536,9 +630,10 @@ export async function checkSnapshot(o) {
   return report;
 }
 export async function main(argv = process.argv.slice(2)) {
+  process.umask(0o077);
   const o = args(argv);
   const allowed = {
-    snapshot: ["out", "base"],
+    snapshot: ["out", "endpoint", "source", "release"],
     check: [
       "snapshot",
       "catalog",
@@ -548,7 +643,7 @@ export async function main(argv = process.argv.slice(2)) {
       "policy",
       "out",
     ],
-    recheck: ["snapshot", "base"],
+    recheck: ["snapshot", "endpoint"],
   }[o.command];
   if (allowed)
     for (const k of Object.keys(o))
@@ -563,50 +658,63 @@ export async function main(argv = process.argv.slice(2)) {
     } catch (e) {
       if (e.code !== "ENOENT") throw e;
     }
-    const base = baseUrl(o.base),
-      first = await getDocument(base + "current.json?v=" + Date.now()),
-      p = first.value;
+    const get = reader(o);
+    const first = await get("current.json");
+    const active = first.value;
+    const revision = o.release || active.revision;
     need(
-      p.schemaVersion === 1 &&
-        /^[a-f0-9]{20}$/.test(p.revision) &&
-        p.index === `releases/${p.revision}/catalog-index.json` &&
-        p.catalog === `releases/${p.revision}/catalog.json`,
-      "Invalid current pointer",
+      active.schemaVersion === 1 &&
+        /^[a-f0-9]{20}$/.test(active.revision) &&
+        active.index ===
+          "releases/" + active.revision + "/catalog-index.json" &&
+        active.catalog === "releases/" + active.revision + "/catalog.json" &&
+        /^[a-f0-9]{20}$/.test(revision),
+      "Invalid current pointer or release",
     );
-    const entries = await Promise.all(
-      [
-        ["catalog", p.catalog],
-        ["catalog-index", p.index],
-        ...["topic-directory", "media-archive", "media-policy"].map((n) => [
-          n,
-          n + ".json?v=" + Date.now(),
-        ]),
-      ].map(async ([n, key]) => [n, await getDocument(base + key)]),
-    );
-    const docs = Object.fromEntries([["current", first], ...entries]);
-    need(
-      sha(docs["catalog-index"].bytes) === p.indexSha256,
-      "index SHA-256 mismatch",
-    );
-    for (const n of [
-      "current",
-      "topic-directory",
-      "media-archive",
-      "media-policy",
-    ])
+    const root = "releases/" + revision + "/";
+    const docs = { current: first };
+    for (const n of mutable.slice(1)) docs[n] = await get(n + ".json");
+    for (const n of ["catalog", "catalog-index"])
+      docs[n] = await get(root + n + ".json");
+    const candidate = revision !== active.revision;
+    const indexSha256 = docs["catalog-index"].metadata.sha256;
+    if (candidate) {
+      // Local projection input only. Never replace the live snapshot or reuse as a publishing baseline.
+      const value = {
+        schemaVersion: 1,
+        revision,
+        index: root + "catalog-index.json",
+        catalog: root + "catalog.json",
+        images: root + "image-manifest.json",
+        indexSha256,
+        artworkCount: docs.catalog.value.artworks.length,
+        imageCount: docs.catalog.value.images.length,
+      };
+      const bytes = Buffer.from(JSON.stringify(value));
+      docs.current = {
+        bytes,
+        value,
+        metadata: { synthetic: true, sha256: sha(bytes) },
+      };
+    } else need(indexSha256 === active.indexSha256, "index SHA-256 mismatch");
+    for (const n of mutable) {
+      const expected = n === "current" ? first : docs[n];
       need(
-        same(
-          docs[n].value,
-          (await getDocument(base + n + ".json?v=" + Date.now())).value,
-        ),
+        expected.metadata.sha256 === (await get(n + ".json")).metadata.sha256,
         n + " changed during snapshot; retry from a fresh baseline",
       );
-    await fs.mkdir(o.out, { recursive: true });
+    }
+    await fs.mkdir(o.out, { recursive: true, mode: 0o700 });
     for (const [n, d] of Object.entries(docs))
-      await fs.writeFile(path.join(o.out, n + ".json"), d.bytes);
+      await fs.writeFile(path.join(o.out, n + ".json"), d.bytes, {
+        flag: "wx",
+        mode: 0o600,
+      });
     await write(path.join(o.out, "snapshot.json"), {
       capturedAt: new Date().toISOString(),
-      base,
+      source: o.endpoint || "offline",
+      activeRevision: active.revision,
+      candidate,
       documents: Object.fromEntries(
         Object.entries(docs).map(([n, d]) => [n, d.metadata]),
       ),
@@ -619,7 +727,9 @@ export async function main(argv = process.argv.slice(2)) {
       JSON.stringify(
         {
           snapshot: o.out,
-          revision: p.revision,
+          revision,
+          activeRevision: active.revision,
+          candidate,
           counts: r.counts,
           errors: r.errors.length,
           warnings: r.warnings.length,
@@ -658,13 +768,13 @@ export async function main(argv = process.argv.slice(2)) {
     if (r.errors.length) process.exitCode = 2;
   } else if (o.command === "recheck") {
     need(o.snapshot, "recheck requires --snapshot");
-    await assertCurrent(o.snapshot, o.base);
+    await assertCurrent(o.snapshot, reader(o));
     console.log(
       "Remote baseline unchanged at this read. This is not an atomic lock; keep one writer through activation.",
     );
   } else
     throw Error(
-      "Usage: snapshot --out DIR | check --snapshot DIR [--catalog FILE --plan FILE --directory FILE --archive FILE --policy FILE --out REPORT] | recheck --snapshot DIR",
+      "Usage: snapshot --out DIR (--endpoint internal|public | --source DIR) [--release REV] | check --snapshot DIR [--catalog FILE --plan FILE --directory FILE --archive FILE --policy FILE --out REPORT] | recheck --snapshot DIR --endpoint internal|public",
     );
 }
 if (

@@ -1,27 +1,39 @@
 # OSS 数据契约
 
-## 客户端读取图
+## 私有对象和运行时目录
 
-所有路径相对 `https://assets.halfbvg.com/where-is-art/`：
+物理路径相对 `oss://halfbvg-art-assets/where-is-art/`。仅使用有权限的维护身份读取。
 
 ```text
 content/current.json
   └─ releases/<revision>/
        ├─ catalog.json                 完整数据，维护与服务端使用
-       ├─ catalog-index.json           两端目录、列表、缩略图
+       ├─ catalog-index.json           私有索引，建库校验原字节
        ├─ image-manifest.json          作品到图像的映射
        ├─ search-text-v1.json          AI 搜索文本语料
        └─ artwork-details/<revision>/<artworkId>.json
 content/topic-directory.json           公开专题名单、顺序及可选展示配置
 content/media-archive.json             补充图像记录，非自动目录扫描
 content/media-policy.json              图片黑名单
-content/media-history.json             黑名单服务使用的历史资源映射
+content/media-history.json             历史资源映射，按批维护
 annotations/visual-semantics/current.json 视觉标注批次入口，独立于作品 release
 media/<collection>/<artworkId>/<hash-prefix>/...
 assets/...                            保留的历史资源路径
 ```
 
 详情实际是 `content/releases/R/artwork-details/R/ID.json`，不能漏掉第二个 R。上传目录命名本身没有画家归属语义；`artistIds` 才决定作品在哪位画家下出现。
+
+### 两端接口和物理文件分离
+
+`art-media` 使用私有 `catalog.db`。构建输入是同一快照内平铺的 current、catalog、catalog-index、media-archive、topic-directory 五份 JSON。另取 media-policy 检查策略。服务通过内网检查当前版本与 `sha256(JSON.stringify(archive))`，不一致时拒绝需要最新策略的请求。对象存储里多出新目录不会触发自动建库。
+
+Web 使用 `https://art.halfbvg.com/api/media/`，小程序使用 `https://stats.halfbvg.com/api/media/`。Caddy 为后者设置 `X-Media-Client: mini`，移除前者的同名头。相对接口如下。
+
+- `content/current.json` 只有运行中版本和索引路径。兼容索引返回精简 frames。两者都不能当作 OSS 发布源。
+- `content/releases/R/web-v1/navigation.json`、`web-v1/feed/category/western/0.json`、`POST web-v1/works.json`（请求体 `{"ids":["ID"]}`）等。Web 剔除被隐藏的画面与无可见整图的作品。
+- 同一版本下的 `mini-v1/home.json`、`mini-v1/artists.json`、`mini-v1/artist/ARTIST/0.json`、`mini-v1/works/ID.json`、`mini-v1/page/0.json`。首页只含子集，作品元数据出现后仍需验证策略和图片授权。两端作品批查各限 16 个唯一 ID。
+- 详情 `content/releases/R/artwork-details/R/ID.json` 提供 `media/ref/<作品ID>/<图像ID>/...` 虚拟路径。客户端建立匿名 session，再用 ID 和类型请求 authorize、authorize-batch、tiles 或 download，凭短时票据请求 `file/<ticket>`。不能向 OSS 写入 ref、票据或带签名的 URL。
+- 真实图片由服务端查库、执行策略、查缓存并按需走上海内网 OSS。原始 `original.jpg` 可用于派生浏览图，下载另行检查。不得根据虚拟扩展名猜测物理编码或授予原图权限。
 
 ### current.json
 
@@ -38,7 +50,7 @@ assets/...                            保留的历史资源路径
 }
 ```
 
-新版本 revision 使用 `sha256('art-atlas-content-v1\n' + JSON.stringify(catalog)).slice(0,20)`。固定候选对象序列化结果，不在计算后改顺序、元数据。旧线上版本曾出现 catalog hash 与 revision 不同：读取按真实指针，保留历史版本；这不要求改写旧 release，但须确认对应 `search-text-v1.json` 存在，避免 AI 服务缺语料时校验回退失败。
+新版本 revision 使用 `sha256('art-atlas-content-v1\n' + JSON.stringify(catalog)).slice(0,20)`。固定候选对象序列化结果，不在计算后改顺序、元数据。当前建库器按完整 catalog 重算哈希，并校验索引未压缩原字节的 SHA-256。若历史版本哈希不一致，保留旧对象并停止激活，先找真实编辑源。检查同版本搜索语料、图像映射和全部详情。
 
 ### 完整 catalog 与关联
 
@@ -102,7 +114,9 @@ ID 用 ASCII 字母数字、`-_.`，首字符字母数字，最多 200 字符，
 - 新对象用内容哈希目录（常用完整源图 SHA-256 的前 20 位）；sourceHash 保存完整 SHA-256。原图变化用新路径，不能覆盖 immutable URL。
 - DZI 同时上传描述文件和全部瓦片，核对 TileSize/Overlap/Format 与 `_files/<level>/<x>_<y>`；只有 `.dzi` 返回 200 不算成功。
 - 同时维护主 catalog 和媒体来源清单中的真实 sourceUrl、sourceImageUrl、credit、license、licenseUrl、尺寸、处理记录。字段是事实，不为通过校验改写许可结论。
-- 原图来源可在机构域名；客户端 thumbnail/preview/delivery 使用现有资产域名或相对 `media/`、`assets/` 路径。新外域需要另行配置小程序合法域名，不能靠内容更新解决。
+- 机构网址只作来源证据。新资源写 `media/<collection>/<artworkId>/<hash-prefix>/文件名`，不带桶名、前导斜线、查询或片段。已有记录中仅规范化项目两个已知域名的 `/where-is-art/` 前缀。历史 `assets/asse.jpg` 是单独例外，不扩展为通用 assets 授权。
+- 常规新增首选 `thumb.webp`。保留 `thumbnail.webp`、`thumb-square.webp`、`thumb-<小写十六进制>.webp`。支持 JPEG 缩略图的服务可读取确切文件名 `thumb.jpg`，客户端仍可见虚拟 `thumb.webp`。旧建库器可能拒绝整批，先用目标服务校验，禁止把 JPEG 改后缀冒充 WebP。
+- 预览用 `preview.webp` 或 `preview.jpg`，可带短横线与小写十六进制哈希。整图 delivery 可为 `original.jpg`、`detail.jpg`、`detail-native.jpg`、`detail-lossless.webp` 等。DZI 用 `detail.dzi` 与 `detail_files/`。delivery 的宽高须等于图像记录宽高，实际编码、文件头、Content-Type、字节数和已记录的哈希保持一致。生效图像间不得复用同一物理 key。
 
 ### 补充目录与黑名单
 
@@ -112,10 +126,10 @@ ID 用 ASCII 字母数字、`-_.`，首字符字母数字，最多 200 字符，
 
 - 无条目：维持资源本身权限，不需维护白名单。
 - view_only：允许浏览但禁下载；资源本身可浏览不代表获得版权许可。
-- hidden：两端隐藏图像；服务端 worker 进一步标记历史对象，保护资源直链。
+- hidden：两端隐藏图像；新授权和文件交付都要检查策略。历史权限由私有桶、现有拒绝规则及历史映射单独保障，旧 worker 已停用。
 - 删除条目：恢复原有权限，不自动获得下载许可。
 
-保留 review-required 的真实状态；未知权利不得改成 cleared。新增仅供浏览的主目录图像可沿用版本 1 rights schema，download 为 false，display 等字段与实际审核证据一致；客户端启用媒体策略时可展示 review-required。下载还由 rights.js 判断，不能只移除黑名单就承诺可下载。下载许可必须有来源证据，不以“如有问题联系下架”替代授权判断。
+保留 review-required 的真实状态；未知权利不得改成 cleared。新增仅供浏览的主目录图像可沿用版本 1 rights schema，download 为 false，display 等字段与实际审核证据一致；客户端启用媒体策略时可展示 review-required。下载还由服务端 mayDownload、策略及客户端 rights.js 判断，不能只移除黑名单就承诺可下载。下载许可必须有来源证据，不以“如有问题联系下架”替代授权判断。
 
 ## 变更计划
 
@@ -147,4 +161,4 @@ ID 用 ASCII 字母数字、`-_.`，首字符字母数字，最多 200 字符，
 - `content/media-index.json` 是资源盘点，不是客户端内容入口。没有完整本地媒体树时不要跑全量 media:index 重建，否则会丢掉线上记录；改为增量合并。
 - 源文件名、npm 命令可能变化，以当前仓库实现为准；提交的增量源或补丁必须能重放到最新线上基线。不得把线上 20 MB+ 快照、图片、凭据混入技能仓库。
 
-核对实现位置：小程序 `miniprogram/lib/{content,media-policy,rights,recommendation-catalog}.js`；Web `src/infrastructure/contentDelivery.ts`；构建 `scripts/build-content-delivery.mjs`；搜索 `server/ai-search/corpus.mjs`。规则变动时更新本技能与测试，而不是绕开报错。
+核对实现时优先查看 Web 的 `server/media/{catalog,service,mobile-catalog,web-catalog,access,cloud}.mjs`、`src/infrastructure/{contentDelivery,webCatalog}.ts`、`scripts/build-content-delivery.mjs`、`server/ai-search/corpus.mjs` 以及小程序 `miniprogram/lib/{catalog-slices,private-media,media-file,media-policy,recommendation-catalog}.js`。以当前可验证的实现修订技能和测试。
